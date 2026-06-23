@@ -18,8 +18,7 @@ export class SePayService {
         }
 
         const { content, transferAmount } = payload;
-        const referenceNumber = payload.referenceNumber || `SP_REF_${payload.id}`;
-        this.logger.log(`[SePay Webhook] Nhận GD: ${referenceNumber} | Nội dung: "${content}" | Số tiền: ${transferAmount}`);
+        const referenceCode = payload.referenceCode || `SP_REF_${payload.id}`;
 
         // -------------------------------------------------------------------------
         // BƯỚC 2: CHỐNG TRÙNG LẶP GIAO DỊCH (IDEMPOTENCY)
@@ -27,94 +26,45 @@ export class SePayService {
         // THỰC TẾ: const isExist = await this.transactionRepo.findOne({ referenceNumber });
         const isExist = false; // Giả lập chưa tồn tại
         if (isExist) {
-            this.logger.warn(`Giao dịch ${referenceNumber} đã được xử lý trước đó. Bỏ qua.`);
+            this.logger.warn(`Giao dịch ${referenceCode} đã được xử lý trước đó. Bỏ qua.`);
             return { status: 'ignored', reason: 'Duplicated transaction' };
         }
 
-        // -------------------------------------------------------------------------
-        // BƯỚC 3: PHÂN TÍCH CÚ PHÁP CHUYỂN KHOẢN (PARSING)
-        // -------------------------------------------------------------------------
-        const regex = /YTB\s?(\d+)/i;
-        const match = content.match(regex);
+        // 1. TÌM ĐƠN HÀNG TRONG DATABASE
+        // Thực tế: const order = await prisma.order.findUnique({ where: { orderId } });
 
-        if (!match) {
-            this.logger.warn(`Giao dịch ${referenceNumber} không đúng cú pháp: "${content}"`);
-            return { status: 'ignored', reason: 'Syntax mismatch' };
-        }
-
-        const packageId = parseInt(match[1], 10);
-
-        // -------------------------------------------------------------------------
-        // BƯỚC 4: LẤY THÔNG TIN GÓI TỪ DATABASE & KIỂM TRA SỐ TIỀN
-        // -------------------------------------------------------------------------
-        // THỰC TẾ: const pkg = await this.packageRepo.findById(packageId);
-        const mockPackageFromDb = {
-            id: packageId, // Trùng với ID bóc tách được
-            planName: 'YouTube Premium Family - Nhóm A',
-            price: 50000,
-            telegramChatId: process.env.TELEGRAM_CHAT_ID ?? '',
-            currentExpiryDate: new Date('2026-06-30T00:00:00.000Z'),
+        // Giả lập DB trả về:
+        const mockOrderFromDb = {
+            orderId: 8888,
+            chatId: 1418820735, // <--- ĐÂY LÀ CHAT ID CỦA USER VỪA CHAT VỚI BOT
+            expectedAmount: 40000,
+            status: 'pending'
         };
 
-        if (!mockPackageFromDb) {
-            this.logger.error(`Không tìm thấy gói ID ${packageId} trong Database.`);
-            return { status: 'failed', reason: 'Package not found' };
+        if (!mockOrderFromDb || mockOrderFromDb.status !== 'pending') {
+            return { status: 'failed', reason: 'Order not found or already paid' };
         }
 
-        // Kiểm tra số tiền
-        if (transferAmount < mockPackageFromDb.price) {
+        if (transferAmount < mockOrderFromDb.expectedAmount) {
+            // Báo cho user biết chuyển thiếu
             await this.telegramService.sendMessage(
-                mockPackageFromDb.telegramChatId,
-                `⚠️ **CẢNH BÁO THANH TOÁN THIẾU:** \nPhát hiện giao dịch mã *${referenceNumber}* có nội dung "${content}".\nGói *${mockPackageFromDb.planName}* yêu cầu ${mockPackageFromDb.price.toLocaleString('vi-VN')}đ nhưng chỉ nhận được ${transferAmount.toLocaleString('vi-VN')}đ.\nVui lòng thanh toán phần còn lại.`
+                mockOrderFromDb.chatId,
+                `⚠️ Lỗi: Bạn chuyển thiếu tiền! Yêu cầu ${mockOrderFromDb.expectedAmount}đ nhưng chỉ nhận được ${transferAmount}đ.`
             );
-            return { status: 'failed', reason: 'Insufficient amount' };
+            return { status: 'failed' };
         }
 
-        // -------------------------------------------------------------------------
-        // BƯỚC 5: TÍNH TOÁN NGÀY HẾT HẠN & NGÀY THÔNG BÁO CHO THÁNG SAU
-        // -------------------------------------------------------------------------
-        // 5.1 Tính ngày hết hạn mới (+1 tháng)
-        const currentExpiryDate = new Date(mockPackageFromDb.currentExpiryDate);
-        const newExpiryDate = new Date(currentExpiryDate);
-        newExpiryDate.setMonth(newExpiryDate.getMonth() + 1);
+        // 2. CẬP NHẬT DATABASE THÀNH CÔNG
+        // Thực tế: await prisma.order.update({ status: 'paid' })
 
-        // 5.2 Lên lịch ngày thông báo nhắc nợ mới
-        // Giả sử logic là nhắc trước ngày hết hạn 3 ngày
-        const newNotificationDate = new Date(newExpiryDate);
-        newNotificationDate.setDate(newExpiryDate.getDate() - 3);
+        // 3. BẮN TIN NHẮN XÁC NHẬN CHO ĐÚNG USER ĐÓ
+        const successMsg =
+            `🎉 **THANH TOÁN THÀNH CÔNG** 🎉\n\n` +
+            `✅ Hệ thống đã nhận được ${transferAmount.toLocaleString('vi-VN')}đ\n` +
+            `🔥 Slot YouTube của bạn đã được kích hoạt thành công!`;
 
-        // THỰC TẾ: Cập nhật Database tại đây
-        // await this.packageRepo.update(packageId, {
-        //   currentExpiryDate: newExpiryDate,
-        //   scheduledNotificationDate: newNotificationDate.toISOString().split('T')[0],
-        // });
+        await this.telegramService.sendMessage(mockOrderFromDb.chatId, successMsg);
 
-        // Lưu lịch sử giao dịch
-        // await this.transactionRepo.create({ referenceNumber, packageId, amount: transferAmount });
-
-        // -------------------------------------------------------------------------
-        // BƯỚC 6: THÔNG BÁO THÀNH CÔNG QUA TELEGRAM
-        // -------------------------------------------------------------------------
-        const formatDate = (date: Date) => date.toLocaleDateString('vi-VN');
-
-        const successMessage =
-            `🎉 🎉 **THANH TOÁN GIA HẠN THÀNH CÔNG** 🎉 🎉\n\n` +
-            `📦 Gói dịch vụ: *${mockPackageFromDb.planName}* (ID: ${mockPackageFromDb.id})\n` +
-            `💰 Số tiền nhận: *${transferAmount.toLocaleString('vi-VN')} đ*\n` +
-            `🔍 Mã GD: \`${referenceNumber}\`\n` +
-            `💵 Trạng thái: **Đã thanh toán thành công**\n` +
-            `📅 Hạn dùng mới: *${formatDate(newExpiryDate)}*\n` +
-            `⏳ Ngày nhắc thanh toán kỳ tới: *${formatDate(newNotificationDate)}*\n\n` +
-            `🚀 Hệ thống đã tự động kích hoạt gia hạn thêm 01 tháng. Cảm ơn các bạn!`;
-
-        await this.telegramService.sendMessage(mockPackageFromDb.telegramChatId, successMessage);
-        this.logger.log(`Xử lý thành công giao dịch ${referenceNumber} cho package ${packageId}`);
-
-        return {
-            status: 'success',
-            packageId,
-            newExpiry: newExpiryDate.toISOString(),
-            nextNotification: newNotificationDate.toISOString().split('T')[0]
-        };
+        return { status: 'success' };
     }
 }

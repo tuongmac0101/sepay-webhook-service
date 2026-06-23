@@ -38,7 +38,7 @@ export class SePayWebhookDto {
 
     @IsNumber()
     @IsOptional()
-    accumulatedBalance?: number; // Số dư tài khoản sau giao dịch (tùy chọn)
+    accumulated?: number; // Số dư tài khoản sau giao dịch (tùy chọn)
 
     @IsString()
     @IsOptional()
@@ -50,7 +50,7 @@ export class SePayWebhookDto {
 
     @IsString()
     @IsOptional()
-    referenceNumber?: string; // Mã tham chiếu của ngân hàng (Dùng làm Idempotency Key chống trùng)
+    referenceCode?: string; // Mã tham chiếu của ngân hàng (Dùng làm Idempotency Key chống trùng)
 
     @IsString()
     @IsOptional()

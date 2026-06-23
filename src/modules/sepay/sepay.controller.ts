@@ -26,7 +26,7 @@ export class SePayController {
         @Body() payload: SePayWebhookDto,
         @Headers('Authorization') authHeader: string,
     ) {
-        this.logger.log(`📥 Nhận Webhook từ SePay cho giao dịch: ${payload.referenceNumber}`);
+        this.logger.log(`📥 Nhận Webhook từ SePay cho giao dịch: ${payload.referenceCode}`);
 
         // Bóc tách Token từ Header (Hỗ trợ Bearer, Apikey, ApiKey hoặc gửi token trực tiếp)
         let token = '';
